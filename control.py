@@ -9,6 +9,7 @@ import math
 import threading
 import time
 from typing import Optional
+from collections import deque
 
 import config
 from intent_engine import IntentEngine
@@ -43,6 +44,10 @@ class CursorMovementThread(threading.Thread):
         self._active = False
         self._running = True
         
+        # Simple stability tracking
+        self._last_target_x = None
+        self._last_target_y = None
+        
         # Get initial cursor position
         try:
             self._current_x, self._current_y = pyautogui.position()
@@ -60,6 +65,11 @@ class CursorMovementThread(threading.Thread):
         else:
             self.cursor_predictor = None
             self.velocity_estimator = None
+        
+        # Frame rate detection for dynamic mouse steps (inspired by handTrack)
+        self.frame_times: deque = deque(maxlen=config.FPS_DETECTION_WINDOW)
+        self.current_fps: float = 30.0  # Default assumption
+        self.last_frame_time: float = time.time()
     
     def _apply_edge_amplification(self, normalized: float) -> float:
         """
@@ -93,16 +103,34 @@ class CursorMovementThread(threading.Thread):
         # Clamp result to [0, 1]
         return max(0.0, min(1.0, amplified))
     
+    def update_fps(self):
+        """Update frame rate detection (inspired by handTrack)."""
+        now = time.time()
+        if self.last_frame_time > 0:
+            frame_time = now - self.last_frame_time
+            if frame_time > 0:
+                self.frame_times.append(frame_time)
+                if len(self.frame_times) >= 5:  # Need at least 5 frames
+                    avg_frame_time = sum(self.frame_times) / len(self.frame_times)
+                    self.current_fps = 1.0 / avg_frame_time if avg_frame_time > 0 else 30.0
+        self.last_frame_time = now
+    
     def update_target(self, x_norm: float, y_norm: float):
         """
         Update target position from normalized coordinates.
-        Applies work area mapping (from calibration) if configured.
+        Implements absolute hand tracking (inspired by handTrack):
+        - Specific hand positions always correspond to the same screen locations
+        - Maps camera view to screen with work area calibration
+        - Provides predictable and intuitive control
         
         Args:
             x_norm: Normalized x coordinate [0, 1] (from camera)
             y_norm: Normalized y coordinate [0, 1] (from camera)
         """
+        # Update FPS detection
+        self.update_fps()
         # Apply work area mapping (from calibration) - maps your comfortable zone to full screen
+        # This implements absolute hand tracking: same hand position = same screen location
         if hasattr(config, 'WORK_AREA_LEFT'):
             work_width = config.WORK_AREA_RIGHT - config.WORK_AREA_LEFT
             work_height = config.WORK_AREA_BOTTOM - config.WORK_AREA_TOP
@@ -127,24 +155,22 @@ class CursorMovementThread(threading.Thread):
         target_x = x_norm * self.screen_width
         target_y = y_norm * self.screen_height
         
-        # Apply ML-based smoothing for fluidity (if enabled)
+        # Simple smoothing: blend with last position to reduce vibrations
+        if self._last_target_x is not None and self._last_target_y is not None:
+            smoothing = 0.3  # Simple smoothing factor
+            target_x = target_x * (1 - smoothing) + self._last_target_x * smoothing
+            target_y = target_y * (1 - smoothing) + self._last_target_y * smoothing
+        
+        # Apply simple ML smoothing if enabled
         if self.cursor_predictor and config.ML_ENABLED:
             now = time.time()
-            # Add position for prediction
             self.cursor_predictor.add_position(target_x, target_y, now)
-            # Apply smoothing (blends prediction with current position)
             if config.ML_SMOOTHING_FACTOR > 0:
                 target_x, target_y = self.cursor_predictor.smooth_position(target_x, target_y, None, None)
         
-        # Apply intent engine assistance (helps guide cursor to clickable targets)
-        if config.INTENT_ATTRACTION_STRENGTH > 0:
-            now = time.time()
-            # Update targets periodically
-            if now - self._last_target_update >= config.INTENT_UPDATE_INTERVAL:
-                self.intent_engine.update_targets()
-                self._last_target_update = now
-            # Adjust cursor position with magnetic attraction to targets
-            target_x, target_y = self.intent_engine.adjust_cursor_position(target_x, target_y)
+        # Store for next frame smoothing
+        self._last_target_x = target_x
+        self._last_target_y = target_y
         
         with self._lock:
             self._target_x = target_x
@@ -158,6 +184,8 @@ class CursorMovementThread(threading.Thread):
                 # Reset target when deactivated
                 self._target_x = None
                 self._target_y = None
+                self._last_target_x = None
+                self._last_target_y = None
                 # Clear intent engine history when deactivated
                 self.intent_engine.clear_history()
                 # Clear ML predictor history
@@ -183,11 +211,24 @@ class CursorMovementThread(threading.Thread):
             if active and target_x is not None and target_y is not None and current_x is not None and current_y is not None:
                 # Calculate distance to target
                 distance = math.hypot(target_x - current_x, target_y - current_y)
+                normalized_distance = distance / self.screen_diagonal
                 
-                # Jitter filtering: ignore tiny movements
-                if distance / self.screen_diagonal > config.JITTER_THRESHOLD:
-                    # More direct movement - less smoothing for better responsiveness
-                    step = max(2.0, distance / config.MOVEMENT_STEP_DIVISOR)  # Minimum step of 2px
+                # Simple jitter filtering: ignore tiny movements
+                if normalized_distance > config.JITTER_THRESHOLD:
+                    # Dynamic mouse steps for low FPS (inspired by handTrack)
+                    # At low FPS, increase step size to compensate for fewer updates
+                    base_step = max(config.MIN_MOVEMENT_STEP, distance / config.MOVEMENT_STEP_DIVISOR)
+                    
+                    if self.current_fps < config.LOW_FPS_THRESHOLD:
+                        # Low FPS: increase step size to maintain smoothness
+                        fps_factor = config.LOW_FPS_THRESHOLD / max(self.current_fps, 1.0)
+                        step = base_step * min(fps_factor, config.DYNAMIC_STEP_MULTIPLIER)
+                    else:
+                        step = base_step
+                    
+                    # Clamp step to reasonable range
+                    step = max(config.MIN_MOVEMENT_STEP, min(step, config.MAX_MOVEMENT_STEP))
+                    
                     dx = target_x - current_x
                     dy = target_y - current_y
                     move_distance = min(step, distance)
@@ -212,38 +253,17 @@ class CursorMovementThread(threading.Thread):
 
 def perform_click(now: float, last_click_time: float, intent_engine: Optional[IntentEngine] = None) -> float:
     """
-    Perform a left mouse click with assistance - snaps to nearby targets if available.
+    Perform a left mouse click.
     
     Args:
         now: Current timestamp
         last_click_time: Timestamp of last click
-        intent_engine: Optional intent engine for click assistance
+        intent_engine: Not used (simplified)
         
     Returns:
         Updated last_click_time (now if click was performed, unchanged otherwise)
     """
     if (now - last_click_time) >= config.CLICK_COOLDOWN:
-        # Click assistance: snap to nearest target if close enough
-        if intent_engine and config.INTENT_ATTRACTION_STRENGTH > 0:
-            try:
-                current_x, current_y = pyautogui.position()
-                # Find nearest target
-                best_target = None
-                min_distance = config.INTENT_MAX_DISTANCE
-                
-                for target in intent_engine.targets:
-                    distance = target.distance_to(current_x, current_y)
-                    if distance < min_distance and distance <= target.radius * 1.5:
-                        min_distance = distance
-                        best_target = target
-                
-                # Snap to target if found
-                if best_target:
-                    pyautogui.moveTo(int(best_target.x), int(best_target.y), duration=0.1)
-                    time.sleep(0.05)  # Small delay for smooth snap
-            except Exception:
-                pass  # If assistance fails, just click normally
-        
         pyautogui.click()
         return now
     return last_click_time
@@ -251,18 +271,21 @@ def perform_click(now: float, last_click_time: float, intent_engine: Optional[In
 
 def perform_scroll(amount: float, screen_height: int):
     """
-    Perform vertical scrolling.
+    Perform vertical scrolling with improved stability.
     
     Args:
-        amount: Scroll amount (positive = down, negative = up) in normalized coordinates
+        amount: Scroll amount (already smoothed and scaled) in normalized coordinates
         screen_height: Screen height in pixels
     """
-    # Calculate scroll pixels with improved sensitivity
-    scroll_pixels = int(amount * screen_height * config.SCROLL_SENSITIVITY)
+    # Convert to scroll pixels (amount is already scaled by SCROLL_SENSITIVITY)
+    scroll_pixels = int(amount * screen_height)
     
-    # Ensure minimum scroll amount for better responsiveness
+    # Ensure minimum scroll amount for responsiveness
     if abs(scroll_pixels) < 1:
-        scroll_pixels = 1 if scroll_pixels > 0 else -1
+        if abs(amount) > 0.0001:  # Very small but non-zero
+            scroll_pixels = 1 if scroll_pixels > 0 else -1
+        else:
+            return  # Ignore tiny amounts
     
     if scroll_pixels != 0:
         try:

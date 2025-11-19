@@ -1,26 +1,16 @@
 # 🖐 TouchLess - Gesture-Based Mouse Control
 
-<div align="center">
-
-**Control your computer mouse with hand gestures through your webcam**
-
-[![Python](https://img.shields.io/badge/Python-3.8+-blue.svg)](https://www.python.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![OpenCV](https://img.shields.io/badge/OpenCV-4.8+-orange.svg)](https://opencv.org/)
-[![MediaPipe](https://img.shields.io/badge/MediaPipe-0.10+-red.svg)](https://mediapipe.dev/)
-
-</div>
+Control your computer mouse with hand gestures through your webcam.
 
 ---
 
 ## ✨ Features
 
 - 🎯 **Intuitive Gesture Control** - Point your finger to move the cursor
-- 🖱️ **Easy Clicking** - Quick pinch gesture with click assistance
-- 📜 **Natural Scrolling** - Scroll with middle finger movement
-- 🧠 **Smart Assistance** - ML-powered smooth movement and target attraction
-- ⚡ **Real-time Performance** - Smooth, responsive control with minimal lag
-- 🎨 **Edge Amplification** - Reach screen edges without moving your hand to camera limits
+- 🖱️ **Easy Clicking** - Quick pinch gesture to click
+- 📜 **Natural Scrolling** - Scroll with ring finger and thumb
+- ⚡ **Real-time Performance** - Smooth, responsive control
+- 🎨 **Edge Amplification** - Reach screen edges easily
 
 ## 🚀 Quick Start
 
@@ -61,40 +51,18 @@ Press `q` to quit.
 
 ## 🎮 Gestures
 
-| Gesture | Action | Description |
-|---------|--------|-------------|
-| **Long Pinch** (0.7s) | Toggle Mode | Hold thumb and index finger together for 0.7 seconds to toggle between ACTIVE/IDLE mode |
-| **Point Index Finger** | Move Cursor | Point your index finger - cursor follows your finger movement |
-| **Quick Pinch** | Click | Briefly touch thumb and index finger to perform a left click |
-| **Middle Finger + Thumb** | Scroll | Hold middle finger and thumb, move up/down to scroll |
-
-### Visual Guide
-
-```
-ACTIVE Mode (Green):  Mouse control enabled
-IDLE Mode (Red):      Mouse control disabled
-
-Long Pinch → Toggle between modes
-Quick Pinch → Click (only in ACTIVE mode)
-```
+- **Long Pinch** (0.7s): Hold thumb and middle finger together for 0.7 seconds to toggle between ACTIVE/IDLE mode
+- **Point Index Finger**: Point your index finger - cursor follows your finger movement
+- **Quick Pinch**: Briefly touch thumb and middle finger to perform a left click (only in ACTIVE mode)
+- **Ring Finger + Thumb**: Hold ring finger and thumb, move up/down to scroll
 
 ---
 
-## 🧠 Smart Features
+## 🧠 Features
 
-### Machine Learning Smoothing
-- **Predictive Movement**: Anticipates your motion for smoother cursor movement
+- **Smooth Movement**: ML-powered predictive movement for fluid cursor control
 - **Jitter Reduction**: Filters out unwanted micro-movements
-- **Adaptive Smoothing**: Adjusts based on movement speed
-
-### Click Assistance
-- **Target Attraction**: Cursor is gently attracted to clickable targets (corners, edges, buttons)
-- **Auto-Snap**: When clicking, cursor automatically snaps to nearest target if close
-- **Easy Clicking**: No need for pixel-perfect precision
-
-### Edge Amplification
-- **Smart Mapping**: Non-linear mapping allows reaching screen edges with less hand movement
-- **Comfortable Range**: Use your natural hand movement range without stretching
+- **Edge Amplification**: Non-linear mapping allows reaching screen edges easily
 
 ---
 
@@ -102,22 +70,10 @@ Quick Pinch → Click (only in ACTIVE mode)
 
 All settings are in `config.py`. Key parameters:
 
-```python
-# ML Smoothing (for fluid movement)
-ML_ENABLED = True
-ML_SMOOTHING_FACTOR = 0.2  # 20% prediction, 80% direct
-
-# Click Assistance
-INTENT_ATTRACTION_STRENGTH = 0.3  # 0.0 = off, 1.0 = strong
-INTENT_MAX_DISTANCE = 300.0  # pixels
-
-# Edge Amplification
-EDGE_AMPLIFICATION = 2.5  # Higher = easier to reach edges
-
-# Gesture Sensitivity
-PINCH_THRESHOLD = 0.22
-LONG_PINCH_DURATION = 0.7  # seconds
-```
+- `ML_ENABLED`: Enable ML smoothing for fluid movement
+- `EDGE_AMPLIFICATION`: Amplification factor for edge movement (default: 2.5)
+- `PINCH_THRESHOLD`: Sensitivity for pinch detection (default: 0.22)
+- `LONG_PINCH_DURATION`: Duration for mode toggle (default: 0.7 seconds)
 
 ---
 
@@ -157,7 +113,7 @@ TouchLess/
 ### Clicking not working
 - Make sure you're in ACTIVE mode (green indicator)
 - Try a more deliberate pinch gesture
-- Check `INTENT_ATTRACTION_STRENGTH` is > 0 for click assistance
+- Check `PINCH_THRESHOLD` in config.py
 
 ---
 
@@ -177,7 +133,6 @@ TouchLess/
 - **OpenCV**: Camera capture and image processing
 - **PyAutoGUI**: Mouse and keyboard control
 - **NumPy**: Numerical computations
-- **Machine Learning**: Linear regression for predictive movement
 
 ---
 
@@ -212,11 +167,3 @@ For questions, issues, or suggestions, please open an issue on GitHub.
 - Inspired by handTrack and similar gesture control projects
 
 ---
-
-<div align="center">
-
-**Made with ❤️ for gesture-based computing**
-
-⭐ Star this repo if you find it useful!
-
-</div>

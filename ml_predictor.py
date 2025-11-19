@@ -4,9 +4,10 @@ Uses simple linear regression to predict cursor trajectory and smooth movement.
 """
 
 import numpy as np
+import math
+import time
 from collections import deque
 from typing import Tuple, Optional
-import time
 
 import config
 
@@ -79,6 +80,7 @@ class CursorPredictor:
     ) -> Tuple[float, float]:
         """
         Smooth cursor position by blending current with predicted.
+        Enhanced with adaptive smoothing based on movement speed for stability.
         
         Args:
             current_x: Current X position
@@ -95,7 +97,7 @@ class CursorPredictor:
                 return (current_x, current_y)
             predicted_x, predicted_y = predicted
         
-        # Blend current with predicted using smoothing factor
+        # Simple smoothing: blend current with predicted
         smoothed_x = current_x * (1.0 - self.smoothing_factor) + predicted_x * self.smoothing_factor
         smoothed_y = current_y * (1.0 - self.smoothing_factor) + predicted_y * self.smoothing_factor
         

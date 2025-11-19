@@ -28,7 +28,13 @@ class GestureState:
     last_mode_toggle_time: float = 0.0  # Track last mode toggle to prevent accidental toggles
     scroll_active: bool = False
     scroll_amount: float = 0.0
-    previous_middle_y: Optional[float] = None
+    previous_ring_y: Optional[float] = None
+    smoothed_scroll: float = 0.0  # Smoothed scroll amount for stability
+    # Advanced click detection (inspired by handTrack)
+    baseline_hand_size: Optional[float] = None  # Baseline hand size when not pinching
+    smoothed_hand_size: float = 0.0  # Smoothed hand size for stability
+    hand_size_change_detected: bool = False  # Whether hand size change indicates pinch
+    pinch_start_distance: float = 0.0  # Distance when pinch started (for validation)
 
 
 def calculate_distance(point1: Tuple[float, float], point2: Tuple[float, float]) -> float:
@@ -66,7 +72,12 @@ def process_gestures(
         last_mode_toggle_time=state.last_mode_toggle_time,
         scroll_active=state.scroll_active,
         scroll_amount=0.0,
-        previous_middle_y=state.previous_middle_y,
+        previous_ring_y=state.previous_ring_y,
+        smoothed_scroll=state.smoothed_scroll,
+        baseline_hand_size=state.baseline_hand_size,
+        smoothed_hand_size=state.smoothed_hand_size,
+        hand_size_change_detected=False,
+        pinch_start_distance=state.pinch_start_distance if hasattr(state, 'pinch_start_distance') else 0.0,
     )
     
     events = {
@@ -81,55 +92,115 @@ def process_gestures(
         new_state.pinch_active = False
         new_state.pinch_start_time = None
         new_state.scroll_active = False
-        new_state.previous_middle_y = None
+        new_state.previous_ring_y = None
+        new_state.smoothed_scroll = 0.0
+        new_state.baseline_hand_size = None
+        new_state.smoothed_hand_size = 0.0
+        new_state.hand_size_change_detected = False
     else:
         # Get finger positions
         thumb_pos = landmarks[config.THUMB_TIP_ID]
         index_pos = landmarks[config.INDEX_FINGER_TIP_ID]
         middle_pos = landmarks[config.MIDDLE_FINGER_TIP_ID]
+        ring_pos = landmarks[config.RING_FINGER_TIP_ID]  # 4ème doigt pour scroll
+        
+        # Calculate hand size and track changes (inspired by handTrack)
+        hand_size = calculate_hand_size(landmarks)
+        
+        # Update smoothed hand size
+        if new_state.smoothed_hand_size == 0.0:
+            new_state.smoothed_hand_size = hand_size
+        else:
+            new_state.smoothed_hand_size = (
+                new_state.smoothed_hand_size * config.HAND_SIZE_SMOOTHING +
+                hand_size * (1.0 - config.HAND_SIZE_SMOOTHING)
+            )
+        
+        # Update baseline hand size when not pinching
+        if not new_state.pinch_active:
+            if new_state.baseline_hand_size is None:
+                new_state.baseline_hand_size = new_state.smoothed_hand_size
+            else:
+                # Gradually update baseline (allows for hand movement closer/farther)
+                new_state.baseline_hand_size = (
+                    new_state.baseline_hand_size * 0.95 +
+                    new_state.smoothed_hand_size * 0.05
+                )
+        
+        # Detect hand size change (pinch detection inspired by handTrack)
+        if new_state.baseline_hand_size is not None and new_state.baseline_hand_size > 0:
+            relative_size_change = (
+                (new_state.baseline_hand_size - new_state.smoothed_hand_size) /
+                new_state.baseline_hand_size
+            )
+            new_state.hand_size_change_detected = (
+                relative_size_change >= config.HAND_SIZE_CHANGE_THRESHOLD
+            )
         
         # Calculate adaptive threshold based on hand size
-        hand_size = calculate_hand_size(landmarks)
         adaptive_threshold = config.PINCH_THRESHOLD * hand_size
         
         # Check gestures
-        index_thumb_distance = calculate_distance(thumb_pos, index_pos)
-        middle_thumb_distance = calculate_distance(thumb_pos, middle_pos)
+        index_thumb_distance = calculate_distance(thumb_pos, index_pos)  # For click (index + thumb)
+        ring_thumb_distance = calculate_distance(thumb_pos, ring_pos)  # For scroll (ring + thumb)
         
-        is_index_pinch = index_thumb_distance < adaptive_threshold
-        is_middle_pinch = middle_thumb_distance < adaptive_threshold
+        # Enhanced pinch detection: combine distance AND hand size change (inspired by handTrack)
+        # Use index finger for clicking (as per README)
+        is_index_pinch_distance = index_thumb_distance < adaptive_threshold
+        is_index_pinch = is_index_pinch_distance or (
+            new_state.hand_size_change_detected and
+            index_thumb_distance < adaptive_threshold * 1.5  # Slightly more lenient when size change detected
+        )
+        is_ring_pinch = ring_thumb_distance < adaptive_threshold  # Scroll: ring + thumb
         
-        # Handle scroll (middle finger + thumb)
-        if is_middle_pinch and new_state.mode == ControlMode.ACTIVE:
+        # Handle scroll (ring finger + thumb) - amélioré pour stabilité
+        if is_ring_pinch and new_state.mode == ControlMode.ACTIVE:
             if not new_state.scroll_active:
                 new_state.scroll_active = True
-                new_state.previous_middle_y = middle_pos[1]
+                new_state.previous_ring_y = ring_pos[1]
                 new_state.scroll_amount = 0.0
+                new_state.smoothed_scroll = 0.0
             else:
-                if new_state.previous_middle_y is not None:
-                    delta_y = middle_pos[1] - new_state.previous_middle_y
-                    # More responsive scrolling - accumulate all movement
+                if new_state.previous_ring_y is not None:
+                    delta_y = ring_pos[1] - new_state.previous_ring_y
+                    
+                    # Filtrage: ignorer les très petits mouvements
                     if abs(delta_y) > config.SCROLL_THRESHOLD:
-                        new_state.scroll_amount = delta_y * 1.5  # Amplify for better responsiveness
+                        # Appliquer smoothing pour stabilité
+                        raw_scroll = delta_y * config.SCROLL_SENSITIVITY
+                        new_state.smoothed_scroll = (
+                            new_state.smoothed_scroll * config.SCROLL_SMOOTHING +
+                            raw_scroll * (1.0 - config.SCROLL_SMOOTHING)
+                        )
+                        new_state.scroll_amount = new_state.smoothed_scroll
                     else:
-                        # Small movements also contribute
-                        new_state.scroll_amount = delta_y * 1.0
-                new_state.previous_middle_y = middle_pos[1]
+                        # Pour très petits mouvements, continuer le smoothing mais réduire
+                        new_state.smoothed_scroll *= 0.8  # Décroissance
+                        new_state.scroll_amount = new_state.smoothed_scroll
+                new_state.previous_ring_y = ring_pos[1]
         else:
             new_state.scroll_active = False
-            new_state.previous_middle_y = None
+            new_state.previous_ring_y = None
             new_state.scroll_amount = 0.0
+            new_state.smoothed_scroll = 0.0
         
-        # Handle index+thumb pinch (click, toggle mode)
+        # Handle index+thumb pinch (click, toggle mode) - using index finger as per README
         if is_index_pinch and not new_state.pinch_active:
             # Pinch just started
             new_state.pinch_active = True
             new_state.pinch_start_time = now
+            # Store the distance when pinch started for later validation
+            new_state.pinch_start_distance = index_thumb_distance
             
         elif not is_index_pinch and new_state.pinch_active:
             # Pinch just ended
             if new_state.pinch_start_time is not None:
                 duration = now - new_state.pinch_start_time
+                
+                # Enhanced click detection: if pinch was detected, it's valid
+                # Hand size change is optional enhancement, not required
+                # This makes clicking more reliable while still benefiting from size detection when available
+                was_valid_pinch = True  # If we got here, pinch was active, so it's valid
                 
                 if duration >= config.LONG_PINCH_DURATION:
                     # Long pinch: toggle mode (with cooldown to prevent accidental toggles)
@@ -140,12 +211,15 @@ def process_gestures(
                         events['toggle_mode'] = True
                 else:
                     # Short pinch: click (only in ACTIVE mode)
-                    if new_state.mode == ControlMode.ACTIVE:
+                    # If pinch was active, it's a valid click (hand size change is bonus, not required)
+                    if new_state.mode == ControlMode.ACTIVE and was_valid_pinch:
                         events['short_pinch'] = True
             
-            # Reset pinch state
+            # Reset pinch state and update baseline
             new_state.pinch_active = False
             new_state.pinch_start_time = None
+            # Reset baseline to current size after pinch ends
+            new_state.baseline_hand_size = new_state.smoothed_hand_size
     
     # Build actions dictionary
     actions = {

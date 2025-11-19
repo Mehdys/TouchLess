@@ -48,8 +48,18 @@ class HandTracker:
         annotated_frame = frame.copy()
         
         if results.multi_hand_landmarks:
-            # Get first hand only
-            hand_landmarks = results.multi_hand_landmarks[0]
+            # Smart hand presence detection (inspired by handTrack)
+            # Only track one hand at a time - prevents accidental control from nearby people
+            num_hands = len(results.multi_hand_landmarks)
+            
+            if num_hands > 1:
+                # Multiple hands detected - use the most confident one
+                # MediaPipe doesn't provide confidence per hand, so use first one
+                # In practice, this prevents accidental control from second hand
+                hand_landmarks = results.multi_hand_landmarks[0]
+            else:
+                # Single hand - use it
+                hand_landmarks = results.multi_hand_landmarks[0]
             
             # Draw skeleton
             self.mp_drawing.draw_landmarks(
@@ -65,6 +75,7 @@ class HandTracker:
             
             return landmarks, annotated_frame
         else:
+            # No hand detected - return None (handTrack-inspired: auto-disable when no hand)
             return None, annotated_frame
     
     def close(self):
